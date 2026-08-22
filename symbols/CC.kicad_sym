@@ -182,7 +182,7 @@
     (property "Value" "TPS4H160BQPWPRQ1" (id 1) (at 0 0 0)
       (effects (font (size 1.524 1.524)))
     )
-    (property "Footprint" "CC:PWP0028C_N" (id 2) (at 0 0 0)
+    (property "Footprint" "Package_SO:Texas_PWP0028V_TSSOP-28-1EP_4.4x9.7mm_P0.65mm_EP3.4x9.7mm_Mask2.94x5.62mm" (id 2) (at 0 0 0)
       (effects (font (size 1.27 1.27) italic) hide)
     )
     (property "Datasheet" "https://www.ti.com/lit/gpn/tps4h160-q1" (id 3) (at 0 0 0)

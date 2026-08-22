@@ -491,4 +491,9 @@
   (pad "V" thru_hole circle (at 1.300005 2.7) (size 0.499999 0.499999) (drill 0.2032) (layers *.Cu *.Mask))
   (pad "V" thru_hole circle (at 5E-06 2.7) (size 0.499999 0.499999) (drill 0.2032) (layers *.Cu *.Mask))
   (pad "V" thru_hole circle (at -1.299995 2.7) (size 0.499999 0.499999) (drill 0.2032) (layers *.Cu *.Mask))
+	(model "${KICAD_CC_LIBS}/3dmodels/CC.3dshapes/PWP0028C.stp"
+		(offset (xyz 0 0 0))
+		(scale (xyz 1 1 1))
+		(rotate (xyz 0 0 0))
+	)
 )
