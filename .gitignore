@@ -1,0 +1,12 @@
+# KiCad generated / machine-local files
+fp-info-cache
+*.kicad_prl
+*-backups/
+*.bak
+*.kicad_sym-bak
+*.lck
+~*.*
+
+# Tooling / editor state
+.atl/
+.claude/settings.local.json
