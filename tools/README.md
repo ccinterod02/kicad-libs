@@ -7,7 +7,14 @@ dejándolo listo para usar: símbolo, huella y modelo 3D, con las asociaciones y
 ./tools/kicad-lib-add ~/Downloads/ul_TPS4H160BQPWPRQ1.zip
 ```
 
-Le das el zip tal cual, sin descomprimir.
+Le das el zip tal cual, sin descomprimir. Y si acabas de bajarlo, ni eso:
+
+```bash
+./tools/kicad-lib-add
+```
+
+Coge el último paquete CAD de tu carpeta de descargas. Mira dentro de cada zip
+para no confundirse con lo demás que tengas ahí.
 
 ## Qué hace
 
@@ -56,7 +63,10 @@ mecánica. El `.wrl` solo sirve para que el visor 3D pinte algo.
 | Opción | Para qué |
 |---|---|
 | `--lib NOMBRE` | librería destino (por defecto `CC`) |
-| `--footprint NOMBRE` | elegir huella cuando el paquete trae varias |
+| `--footprint NOMBRE` | elegir huella del paquete cuando trae varias |
+| `--use-footprint` | usar la huella que KiCad ya trae para este encapsulado |
+| `--use-footprint LIB:NOMBRE` | usar una huella concreta, la que tú digas |
+| `--keep-package-footprints` | copiar además las del proveedor |
 | `--force` | sustituir símbolos que ya existan |
 | `--dry-run` | enseñar qué haría, sin escribir |
 | `--repo RUTA` | otra raíz de librerías (por defecto, la carpeta que contiene a `tools/`) |

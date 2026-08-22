@@ -449,6 +449,36 @@ def validate_footprints(pretty: Path) -> str | None:
 
 # --- principal ----------------------------------------------------------------
 
+def looks_like_cad_package(z: Path) -> bool:
+    """Mira dentro del zip: ¿trae algo de KiCad, sin descomprimirlo?"""
+    try:
+        with zipfile.ZipFile(z) as f:
+            names = f.namelist()[:400]
+    except (zipfile.BadZipFile, OSError):
+        return False
+    exts = {".kicad_sym", ".kicad_mod", ".lib"} | MODEL_EXT
+    return any(Path(n).suffix.lower() in exts for n in names) or \
+           any(n.lower().endswith(".zip") for n in names)
+
+
+def latest_download() -> Path | None:
+    """El paquete descargado más recientemente que de verdad sea de KiCad.
+
+    Mira dentro de cada zip en vez de fiarse de la fecha a secas: en la carpeta
+    de descargas hay de todo, y coger el último sin más acaba intentando
+    importar cualquier cosa.
+    """
+    cands: list[Path] = []
+    for name in ("Downloads", "Descargas", "Descarregues", "Deskargak"):
+        d = Path.home() / name
+        if d.is_dir():
+            cands += [p for p in d.glob("*.zip") if p.is_file()]
+    for z in sorted(cands, key=lambda p: p.stat().st_mtime, reverse=True)[:40]:
+        if looks_like_cad_package(z):
+            return z
+    return None
+
+
 def resolve_repo(explicit: Path | None) -> Path:
     """Raíz del repositorio de librerías, y comprobación de que lo parece."""
     repo = (explicit or Path(__file__).resolve().parent.parent).resolve()
@@ -460,7 +490,9 @@ def resolve_repo(explicit: Path | None) -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("paquete", type=Path, help="zip o carpeta descargada del proveedor")
+    ap.add_argument("paquete", type=Path, nargs="?", default=None,
+                    help="zip o carpeta del proveedor. Si no lo indicas, cojo el "
+                         "último que hayas descargado")
     ap.add_argument("--lib", default=DEFAULT_LIB,
                     help=f"nombre de la librería (def: {DEFAULT_LIB})")
     ap.add_argument("--env-var", default=os.environ.get("KICAD_LIB_ENV_VAR", DEFAULT_ENV_VAR),
@@ -469,10 +501,12 @@ def main() -> int:
                     help="raíz del repo de librerías (def: la carpeta padre de este script)")
     ap.add_argument("--footprint", default=None,
                     help="huella del paquete a asociar cuando vienen varias")
-    ap.add_argument("--use-footprint", default=None, metavar="LIB:NOMBRE",
-                    help="asociar el símbolo a una huella EXTERNA, por ejemplo una "
-                         "de las que KiCad trae de serie. Implica no copiar las del "
-                         "paquete, salvo --keep-package-footprints")
+    ap.add_argument("--use-footprint", nargs="?", const="auto", default=None,
+                    metavar="LIB:NOMBRE",
+                    help="asociar el símbolo a una huella EXTERNA en vez de a la del "
+                         "paquete. Sin valor, coge la que KiCad ya trae para este "
+                         "encapsulado. Implica no copiar las del paquete, salvo "
+                         "--keep-package-footprints")
     ap.add_argument("--keep-package-footprints", action="store_true",
                     help="copiar también las huellas del paquete al usar --use-footprint")
     ap.add_argument("--force", action="store_true", help="sustituye símbolos existentes")
@@ -482,6 +516,13 @@ def main() -> int:
                     help="no comprobar el resultado con kicad-cli")
     a = ap.parse_args()
 
+    if a.paquete is None:
+        a.paquete = latest_download()
+        if a.paquete is None:
+            print("error: no encuentro ninguna descarga reciente. Indícame el "
+                  "paquete:  kicad-lib-add <fichero.zip>", file=sys.stderr)
+            return 1
+        print(f"cojo la última descarga: {a.paquete.name}")
     if not a.paquete.exists():
         print(f"error: no existe {a.paquete}", file=sys.stderr)
         return 1
@@ -510,6 +551,20 @@ def main() -> int:
 
         # con una huella externa las del proveedor solo ensucian la librería
         suggest_names.extend(f.stem for f in fps)
+
+        if a.use_footprint == "auto":
+            alt = find_official_footprints(suggest_names)
+            if not alt:
+                print("error: no encuentro ninguna huella de KiCad para este "
+                      "encapsulado. Indícala tú:  --use-footprint LIB:NOMBRE",
+                      file=sys.stderr)
+                return 1
+            a.use_footprint = alt[0]
+            print(f"  huella de KiCad elegida: {a.use_footprint}")
+            if len(alt) > 1:
+                print(f"  (hay {len(alt)-1} más; si querías otra, pásala con "
+                      f"--use-footprint)")
+
         package_fps = fps
         if a.use_footprint and not a.keep_package_footprints:
             if fps or mdls:
