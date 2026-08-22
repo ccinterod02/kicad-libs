@@ -598,6 +598,16 @@ def main() -> int:
         bases = {extends_of(blocks[n]) for n in added} - {None}
         targets = [n for n in direct if n not in bases]
 
+        # Pedir una huella a mano es pedir REASOCIAR, no importar. Se aplica
+        # también a los símbolos que ya estaban en la librería: si no, el
+        # segundo intento sobre una pieza ya importada no hacía nada y encima
+        # el log decía que sí.
+        if (a.footprint or a.use_footprint) and skipped:
+            reassoc = [n for n in skipped if n not in bases]
+            targets += reassoc
+            if reassoc:
+                print(f"  reasocio la huella de: {', '.join(reassoc)}")
+
         chosen_fp: Path | None = None
         external_ref: str | None = None
         if a.use_footprint:

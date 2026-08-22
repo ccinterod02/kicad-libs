@@ -268,6 +268,16 @@ check "la librería no cambia" "$first" "$(md5sum "$LIBDIR/symbols/CC.kicad_sym"
 check "avisa de que ya existía" "sí" "$(echo "$out" | grep -q 'ya existía' && echo sí || echo no)"
 
 echo
+echo "════ 8b. pedir huella a mano sobre un símbolo que YA existe: reasocia ════"
+reset_lib; run "$PKG/basico.zip" >/dev/null
+check "primera importación asocia la del paquete" "CC:TPSTEST" \
+  "$(prop "$LIBDIR/symbols/CC.kicad_sym" TPSTEST Footprint)"
+out=$(run "$PKG/basico.zip" --use-footprint "Otra_Lib:UNA_HUELLA_EXTERNA")
+check "la segunda pasada reasocia aunque el símbolo ya estuviera" \
+  "Otra_Lib:UNA_HUELLA_EXTERNA" "$(prop "$LIBDIR/symbols/CC.kicad_sym" TPSTEST Footprint)"
+check "y lo dice en el log" "sí" "$(echo "$out" | grep -q 'reasocio la huella' && echo sí || echo no)"
+
+echo
 echo "════ 9. escritura atómica entre sistemas de ficheros distintos ════"
 if [ -d /dev/shm ] && [ -w /dev/shm ]; then
   T=$(mktemp -d -p /dev/shm); mkdir -p "$T"/{symbols,footprints,3dmodels}
