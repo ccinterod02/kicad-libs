@@ -147,7 +147,15 @@ PY
 mk_footprint "$d/HIJO_VARIANTE.kicad_mod" HIJO_VARIANTE
 zip_pkg familia.zip "$SANDBOX/src/familia"
 
-# 6: símbolo huérfano, hereda de un padre que no viene en el paquete
+# 6: como los paquetes de UltraLibrarian de verdad: tres huellas con sufijo de
+#    densidad IPC, ninguna con token (model ...), y un único modelo 3D suelto
+d="$SANDBOX/src/densidades/KiCad"; mkdir -p "$d" "$SANDBOX/src/densidades/3D"
+mk_symbol "$d/PWPTEST.kicad_sym" PWPTEST PWPTEST_N
+for suf in L M N; do mk_footprint "$d/PWPTEST_$suf.kicad_mod" "PWPTEST_$suf"; done
+echo "ISO-10303-21; dummy" > "$SANDBOX/src/densidades/3D/PWPTEST.stp"
+zip_pkg densidades.zip "$SANDBOX/src/densidades"
+
+# 7: símbolo huérfano, hereda de un padre que no viene en el paquete
 d="$SANDBOX/src/roto/KiCad"; mkdir -p "$d"
 cat > "$d/HUERFANO.kicad_sym" <<'EOF'
 (kicad_symbol_lib
@@ -202,6 +210,20 @@ reset_lib; out=$(run "$PKG/declara.zip")
 check "respeta lo que declara el símbolo" "CC:DECL_B" "$(prop "$LIBDIR/symbols/CC.kicad_sym" DECLARA Footprint)"
 check "no pide --footprint sin necesidad" "no" \
   "$(echo "$out" | grep -qi 'AVISO.*footprints' && echo sí || echo no)"
+
+echo
+echo "════ 4b. huellas sin token (model ...): hay que añadírselo ════"
+reset_lib; out=$(run "$PKG/densidades.zip")
+for suf in L M N; do
+  check "PWPTEST_$suf queda enlazada al modelo 3D" "sí" \
+    "$(grep -q '3dshapes/PWPTEST.stp' "$LIBDIR/footprints/CC.pretty/PWPTEST_$suf.kicad_mod" && echo sí || echo no)"
+done
+check "el modelo 3D se copia" "sí" \
+  "$([ -f "$LIBDIR/3dmodels/CC.3dshapes/PWPTEST.stp" ] && echo sí || echo no)"
+check "no queda ningún aviso de modelo sin enlazar" "no" \
+  "$(echo "$out" | grep -qi 'no supe qué modelo' && echo sí || echo no)"
+check "las huellas con token añadido siguen siendo válidas" "0" \
+  "$(kicad-cli fp upgrade "$LIBDIR/footprints/CC.pretty" -o "$SANDBOX/chk4b.pretty" >/dev/null 2>&1; echo $?)"
 
 echo
 echo "════ 5. tokens desconocidos del encabezado: deben sobrevivir ════"

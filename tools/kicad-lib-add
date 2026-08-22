@@ -10,7 +10,8 @@ Pasos que automatiza:
   3. Fusiona los símbolos en   symbols/<LIB>.kicad_sym
   4. Copia los footprints en   footprints/<LIB>.pretty/
   5. Copia los modelos 3D en   3dmodels/<LIB>.3dshapes/
-  6. Reescribe la ruta (model ...) de cada footprint a ${KICAD_CC_LIBS}/...
+  6. Enlaza cada huella con su modelo 3D en ${KICAD_CC_LIBS}/..., añadiendo el
+     token (model ...) si el proveedor no lo trae
   7. Rellena la propiedad Footprint del símbolo con <LIB>:<footprint>
   8. Valida el resultado con kicad-cli antes de confirmar nada
 
@@ -236,30 +237,64 @@ def index_models(paths: list[Path]) -> dict[str, Path]:
     return best
 
 
-def fix_model_path(fp: Path, lib: str, env_var: str,
-                   models: dict[str, Path]) -> str | None:
-    """Apunta el (model ...) del footprint a nuestra carpeta 3dmodels.
+def pick_model(fp_stem: str, hint: str | None,
+               models: dict[str, Path]) -> Path | None:
+    """Elige qué modelo 3D le corresponde a una huella.
 
     El nombre que trae la ruta del proveedor casi nunca coincide con el del
     fichero 3D que acompaña al paquete (p.ej. la ruta dice 'SOT-23' y el
-    modelo se llama 'AO3400A.step'), así que se prueban tres vías.
+    modelo se llama 'AO3400A.step'), así que se prueban varias vías.
     """
+    stem = fp_stem.lower()
+    return (
+        (models.get(Path(hint.replace("\\", "/")).stem.lower()) if hint else None)
+        or models.get(stem)                                  # nombre de la huella
+        # las huellas de una misma pieza solo difieren en el sufijo de densidad
+        # IPC (_L, _M, _N), y el modelo 3D es el mismo para las tres
+        or next((m for s, m in models.items() if stem.startswith(s + "_")), None)
+        or (next(iter(models.values())) if len(models) == 1 else None)
+    )
+
+
+def link_model(fp: Path, lib: str, env_var: str,
+               models: dict[str, Path]) -> str | None:
+    """Deja la huella apuntando a nuestra carpeta 3dmodels.
+
+    Reescribe el token (model ...) si la huella lo trae, y lo AÑADE si no.
+    UltraLibrarian no lo incluye, así que sin esto el modelo 3D acaba copiado
+    en el repositorio pero sin que nada lo referencie: invisible.
+    """
+    if not models:
+        return None
     txt = fp.read_text()
     chosen: list[str] = []
 
     def repl(m: re.Match) -> str:
-        old = Path(m.group(2).replace("\\", "/")).stem.lower()
-        pick = (
-            models.get(old)                 # 1. nombre que trae la ruta
-            or models.get(fp.stem.lower())  # 2. nombre del footprint
-            or (next(iter(models.values())) if len(models) == 1 else None)  # 3. único
-        )
+        pick = pick_model(fp.stem, m.group(2), models)
         if not pick:
             return m.group(0)
         chosen.append(pick.name)
         return f'{m.group(1)}"${{{env_var}}}/3dmodels/{lib}.3dshapes/{pick.name}"'
 
     new = re.sub(r'(\(model\s+)"([^"]*)"', repl, txt)
+
+    if not chosen:
+        pick = pick_model(fp.stem, None, models)
+        if not pick:
+            return None
+        end = new.rstrip().rfind(")")
+        if end < 0:
+            return None
+        token = (
+            f'\t(model "${{{env_var}}}/3dmodels/{lib}.3dshapes/{pick.name}"\n'
+            f'\t\t(offset (xyz 0 0 0))\n'
+            f'\t\t(scale (xyz 1 1 1))\n'
+            f'\t\t(rotate (xyz 0 0 0))\n'
+            f'\t)\n'
+        )
+        new = new.rstrip()[:end] + token + ")\n"
+        chosen.append(f"{pick.name} (token añadido)")
+
     if new != txt:
         fp.write_text(new)
         return ", ".join(chosen)
@@ -507,12 +542,18 @@ def main() -> int:
                       f"(también copio {', '.join(others)})")
 
         # --- colisiones con lo que ya hay en la librería
+        # avisar solo si el contenido cambia: reimportar la misma pieza en otra
+        # variante trae las mismas huellas y no hay nada que advertir
         for f in fps:
-            if (fp_dir / f.name).exists() and not a.force:
-                warnings.append(f"el footprint {f.name} ya existe y lo voy a sobrescribir")
+            old = fp_dir / f.name
+            if old.exists() and old.read_bytes() != f.read_bytes() and not a.force:
+                warnings.append(f"la huella {f.name} ya existía con otro contenido "
+                                f"y la voy a sustituir")
         for m in mdls:
-            if (md_dir / m.name).exists() and not a.force:
-                warnings.append(f"el modelo {m.name} ya existe y lo voy a sobrescribir")
+            old = md_dir / m.name
+            if old.exists() and old.read_bytes() != m.read_bytes() and not a.force:
+                warnings.append(f"el modelo {m.name} ya existía con otro contenido "
+                                f"y lo voy a sustituir")
 
         if a.dry_run:
             print("\n-- simulacro, no se ha escrito nada --")
@@ -542,12 +583,12 @@ def main() -> int:
         for f in fps:
             dest = stage_pretty / f.name
             shutil.copy2(f, dest)
-            ref = fix_model_path(dest, a.lib, a.env_var, models)
+            ref = link_model(dest, a.lib, a.env_var, models)
             if ref:
                 model_refs[f.name] = ref
             elif mdls:
-                warnings.append(f"no supe a qué modelo 3D apunta {f.name}; "
-                                f"revisa su token (model ...)")
+                warnings.append(f"no supe qué modelo 3D corresponde a {f.name}; "
+                                f"enlázalo a mano desde el editor de huellas")
 
         if not a.no_validate:
             err = validate_symbols(stage_sym)
@@ -596,7 +637,7 @@ def main() -> int:
 
     for w in warnings:
         print(f"  AVISO: {w}")
-    print(f"\nlisto. Revisa con:  git -C {repo} diff --stat")
+    print(f"\nlisto. Revisa con:  git -C {repo} status --short")
     return 0
 
 
