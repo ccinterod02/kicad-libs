@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""Añade un componente descargado de SnapEDA / UltraLibrarian / Samacsys
-a la librería propia de KiCad.
-
-    kicad-lib-add <fichero.zip | carpeta> [--lib CC] [--dry-run] [--force]
-
-Pasos que automatiza:
-  1. Descomprime el paquete (incluidos zips anidados, típicos de UltraLibrarian)
-  2. Convierte símbolos en formato antiguo .lib con `kicad-cli sym upgrade`
-  3. Fusiona los símbolos en   symbols/<LIB>.kicad_sym
-  4. Copia los footprints en   footprints/<LIB>.pretty/
-  5. Copia los modelos 3D en   3dmodels/<LIB>.3dshapes/
-  6. Enlaza cada huella con su modelo 3D en ${KICAD_CC_LIBS}/..., añadiendo el
-     token (model ...) si el proveedor no lo trae
-  7. Rellena la propiedad Footprint del símbolo con <LIB>:<footprint>
-  8. Valida el resultado con kicad-cli antes de confirmar nada
-
-Nada se escribe en la librería hasta que KiCad confirma que el resultado carga.
-Si la validación falla, el repositorio queda exactamente como estaba.
-"""
-
+"""kicad-lib-add <fichero.zip | carpeta> [opciones]"""
 from __future__ import annotations
 
 import argparse
@@ -34,11 +15,6 @@ from pathlib import Path
 DEFAULT_LIB = "CC"
 DEFAULT_ENV_VAR = "KICAD_CC_LIBS"
 
-# Preferencia al elegir a cuál de los modelos 3D apunta el footprint.
-# El .step lleva geometría sólida y es el que se usa al exportar a MCAD; el
-# .wrl solo sirve para que el visor 3D pinte algo bonito. Los paquetes suelen
-# traer ambos con el mismo nombre base, así que hay que elegir a conciencia
-# en vez de dejar que gane el último que se lea.
 MODEL_PREFERENCE = (".step", ".stp", ".wrl")
 MODEL_EXT = set(MODEL_PREFERENCE)
 
@@ -49,13 +25,7 @@ DEFAULT_PREAMBLE = [
 ]
 
 
-# --- lectura de s-expressions -------------------------------------------------
-# KiCad guarda todo como s-expressions. No hace falta un parser completo: basta
-# con localizar bloques equilibrados, respetando cadenas entrecomilladas para no
-# contar paréntesis que viven dentro de un nombre.
-
 def match_paren(s: str, i: int) -> int:
-    """Índice justo tras el ')' que cierra el '(' que hay en la posición i."""
     depth = 0
     in_str = esc = False
     while i < len(s):
@@ -80,7 +50,6 @@ def match_paren(s: str, i: int) -> int:
 
 
 def children(text: str) -> list[str]:
-    """Bloques hijos de primer nivel del s-expression raíz."""
     try:
         start = text.index("(")
     except ValueError:
@@ -104,17 +73,11 @@ def symbol_name(block: str) -> str | None:
 
 
 def extends_of(block: str) -> str | None:
-    """Padre del que hereda un símbolo derivado, si lo hay.
-
-    Importar solo el hijo deja la librería rota: KiCad no resuelve la herencia
-    y rechaza el fichero entero con 'Unable to load library'.
-    """
     m = re.search(r'\(extends\s+"((?:[^"\\]|\\.)*)"', block)
     return m.group(1) if m else None
 
 
 def find_property(block: str, name: str) -> tuple[int, int] | None:
-    """Extensión del bloque (property "<name>" ...) dentro del símbolo."""
     m = re.search(rf'\(property\s+"{re.escape(name)}"', block)
     if not m:
         return None
@@ -122,12 +85,6 @@ def find_property(block: str, name: str) -> tuple[int, int] | None:
 
 
 def get_footprint_prop(block: str) -> str | None:
-    """Footprint que el propio símbolo declara, si declara alguno.
-
-    Los proveedores rellenan esta propiedad con el nombre desnudo, sin prefijo
-    de librería, de modo que KiCad no la resuelve. Pero es la señal más fiable
-    de cuál de los footprints del paquete es el que toca cuando vienen varios.
-    """
     span = find_property(block, "Footprint")
     if not span:
         return None
@@ -138,12 +95,6 @@ def get_footprint_prop(block: str) -> str | None:
 
 
 def set_footprint_prop(block: str, value: str) -> tuple[str, str]:
-    """Deja la propiedad Footprint del símbolo valiendo `value`.
-
-    Devuelve (bloque, qué se hizo). Los paquetes de SnapEDA la traen vacía y
-    los de otros proveedores a veces ni la incluyen, así que hay que cubrir los
-    dos casos y, sobre todo, no decir que se ha rellenado cuando no es cierto.
-    """
     span = find_property(block, "Footprint")
     if span:
         start, end = span
@@ -154,7 +105,6 @@ def set_footprint_prop(block: str, value: str) -> tuple[str, str]:
             return block, "sin cambios"
         return block[:start] + new + block[end:], "actualizada"
 
-    # No existe: la insertamos detrás de Value, que es donde KiCad la coloca.
     anchor = find_property(block, "Value") or find_property(block, "Reference")
     if not anchor:
         return block, "no se pudo insertar (el símbolo no tiene propiedades)"
@@ -170,10 +120,7 @@ def set_footprint_prop(block: str, value: str) -> tuple[str, str]:
     return block[:end] + prop + block[end:], "insertada"
 
 
-# --- desempaquetado -----------------------------------------------------------
-
 def unpack(src: Path, workdir: Path) -> Path:
-    """Deja el contenido en workdir. Extrae también los zips anidados."""
     root = workdir / "src"
     if src.is_dir():
         shutil.copytree(src, root)
@@ -182,8 +129,6 @@ def unpack(src: Path, workdir: Path) -> Path:
         with zipfile.ZipFile(src) as z:
             z.extractall(root)
 
-    # UltraLibrarian mete zips dentro del zip. Se repite hasta que no queden,
-    # con tope por si algún paquete trae una recursión absurda.
     for _ in range(4):
         pending = [p for p in root.rglob("*.zip")]
         if not pending:
@@ -201,7 +146,6 @@ def unpack(src: Path, workdir: Path) -> Path:
 
 
 def upgrade_legacy(libs: list[Path], workdir: Path) -> list[Path]:
-    """Convierte símbolos .lib (KiCad 5) al formato .kicad_sym actual."""
     out = []
     for lib in libs:
         dest = workdir / f"{lib.stem}.kicad_sym"
@@ -217,16 +161,7 @@ def upgrade_legacy(libs: list[Path], workdir: Path) -> list[Path]:
     return out
 
 
-# --- modelos 3D ---------------------------------------------------------------
-
 def index_models(paths: list[Path]) -> dict[str, Path]:
-    """Indexa los modelos por nombre base, quedándose con el mejor formato.
-
-    Un paquete trae normalmente CHIP.step y CHIP.wrl. Indexar por nombre base
-    sin más hace que el último leído gane, y como .wrl va detrás de .step en
-    orden alfabético, se acababa referenciando el wrl y perdiendo la geometría
-    sólida sin que nadie se enterase.
-    """
     best: dict[str, Path] = {}
     for p in paths:
         stem = p.stem.lower()
@@ -239,18 +174,10 @@ def index_models(paths: list[Path]) -> dict[str, Path]:
 
 def pick_model(fp_stem: str, hint: str | None,
                models: dict[str, Path]) -> Path | None:
-    """Elige qué modelo 3D le corresponde a una huella.
-
-    El nombre que trae la ruta del proveedor casi nunca coincide con el del
-    fichero 3D que acompaña al paquete (p.ej. la ruta dice 'SOT-23' y el
-    modelo se llama 'AO3400A.step'), así que se prueban varias vías.
-    """
     stem = fp_stem.lower()
     return (
         (models.get(Path(hint.replace("\\", "/")).stem.lower()) if hint else None)
-        or models.get(stem)                                  # nombre de la huella
-        # las huellas de una misma pieza solo difieren en el sufijo de densidad
-        # IPC (_L, _M, _N), y el modelo 3D es el mismo para las tres
+        or models.get(stem)
         or next((m for s, m in models.items() if stem.startswith(s + "_")), None)
         or (next(iter(models.values())) if len(models) == 1 else None)
     )
@@ -258,12 +185,6 @@ def pick_model(fp_stem: str, hint: str | None,
 
 def link_model(fp: Path, lib: str, env_var: str,
                models: dict[str, Path]) -> str | None:
-    """Deja la huella apuntando a nuestra carpeta 3dmodels.
-
-    Reescribe el token (model ...) si la huella lo trae, y lo AÑADE si no.
-    UltraLibrarian no lo incluye, así que sin esto el modelo 3D acaba copiado
-    en el repositorio pero sin que nada lo referencie: invisible.
-    """
     if not models:
         return None
     txt = fp.read_text()
@@ -301,16 +222,7 @@ def link_model(fp: Path, lib: str, env_var: str,
     return None
 
 
-# --- fusión de símbolos -------------------------------------------------------
-
 def read_lib(path: Path) -> tuple[list[str], dict[str, str], list[str]]:
-    """Lee una librería y separa el preámbulo de los símbolos.
-
-    El preámbulo son los hijos del nodo raíz que no son (symbol ...): version,
-    generator y cualquier cosa que KiCad añada en el futuro. Se conserva tal
-    cual en lugar de reconstruirlo a mano, para no ir perdiendo por el camino
-    lo que esta herramienta todavía no conoce.
-    """
     if not path.exists():
         return list(DEFAULT_PREAMBLE), {}, []
     preamble: list[str] = []
@@ -327,10 +239,8 @@ def read_lib(path: Path) -> tuple[list[str], dict[str, str], list[str]]:
 
 
 def merge_symbols(sources: list[Path], target: Path, force: bool):
-    """Fusiona los símbolos de sources dentro de target."""
     preamble, blocks, order = read_lib(target)
 
-    # todo lo que ofrece el paquete, para poder resolver herencias después
     pool: dict[str, str] = {}
     for f in sources:
         for blk in children(f.read_text()):
@@ -353,9 +263,6 @@ def merge_symbols(sources: list[Path], target: Path, force: bool):
         blocks[name] = blk
         added.append(name)
 
-    # arrastra los padres de los símbolos derivados, o avisa si faltan.
-    # Van aparte de `added` porque son símbolos genéricos: no deben recibir el
-    # footprint de este componente, que los derivados heredarían.
     extra: list[str] = []
     missing: list[str] = []
     pending = list(added)
@@ -380,10 +287,7 @@ def render_lib(preamble: list[str], blocks: dict[str, str], order: list[str]) ->
     return "(kicad_symbol_lib\n" + head + body + ")\n"
 
 
-# --- huellas que ya trae KiCad ------------------------------------------------
-
 def kicad_footprint_dirs() -> list[Path]:
-    """Dónde viven las librerías de huellas que KiCad instala de serie."""
     cands = [os.environ.get(v) for v in
              ("KICAD10_FOOTPRINT_DIR", "KICAD9_FOOTPRINT_DIR", "KICAD_FOOTPRINT_DIR")]
     cands += ["/usr/share/kicad/footprints", "/usr/local/share/kicad/footprints",
@@ -393,20 +297,12 @@ def kicad_footprint_dirs() -> list[Path]:
 
 
 def find_official_footprints(names: list[str], limit: int = 6) -> list[str]:
-    """Huellas oficiales de KiCad que parecen la misma pieza.
-
-    Los proveedores nombran sus huellas con el código de encapsulado del
-    fabricante (PWP0028C_N), y KiCad suele traer ya la del propio fabricante
-    con ese mismo código dentro del nombre. Merece la pena enseñárselas: casi
-    siempre están mejor hechas que la generada por el proveedor.
-    """
     tokens = set()
     for n in names:
-        base = re.sub(r'_[LMN]$', '', n)              # sufijo de densidad IPC
+        base = re.sub(r'_[LMN]$', '', n)
         tokens.update(re.findall(r'[A-Z]{2,}\d{3,}', base.upper()))
     if not tokens:
         return []
-    # el token más largo es el más específico: PWP0028 discrimina, PWP no
     hits: list[tuple[int, str]] = []
     for d in kicad_footprint_dirs():
         for pretty in sorted(d.glob("*.pretty")):
@@ -419,10 +315,7 @@ def find_official_footprints(names: list[str], limit: int = 6) -> list[str]:
     return [h[1] for h in hits[:limit]]
 
 
-# --- validación ---------------------------------------------------------------
-
 def validate_symbols(path: Path) -> str | None:
-    """Devuelve el error si KiCad no puede cargar la librería, o None."""
     with tempfile.TemporaryDirectory() as t:
         r = subprocess.run(
             ["kicad-cli", "sym", "upgrade", str(path),
@@ -447,10 +340,7 @@ def validate_footprints(pretty: Path) -> str | None:
     return None
 
 
-# --- principal ----------------------------------------------------------------
-
 def looks_like_cad_package(z: Path) -> bool:
-    """Mira dentro del zip: ¿trae algo de KiCad, sin descomprimirlo?"""
     try:
         with zipfile.ZipFile(z) as f:
             names = f.namelist()[:400]
@@ -462,12 +352,6 @@ def looks_like_cad_package(z: Path) -> bool:
 
 
 def latest_download() -> Path | None:
-    """El paquete descargado más recientemente que de verdad sea de KiCad.
-
-    Mira dentro de cada zip en vez de fiarse de la fecha a secas: en la carpeta
-    de descargas hay de todo, y coger el último sin más acaba intentando
-    importar cualquier cosa.
-    """
     cands: list[Path] = []
     for name in ("Downloads", "Descargas", "Descarregues", "Deskargak"):
         d = Path.home() / name
@@ -480,7 +364,6 @@ def latest_download() -> Path | None:
 
 
 def resolve_repo(explicit: Path | None) -> Path:
-    """Raíz del repositorio de librerías, y comprobación de que lo parece."""
     repo = (explicit or Path(__file__).resolve().parent.parent).resolve()
     if not repo.is_dir():
         sys.exit(f"error: {repo} no es un directorio")
@@ -549,7 +432,6 @@ def main() -> int:
         if legacy and not syms:
             syms = upgrade_legacy(legacy, tmpd)
 
-        # con una huella externa las del proveedor solo ensucian la librería
         suggest_names.extend(f.stem for f in fps)
 
         if a.use_footprint == "auto":
@@ -592,16 +474,9 @@ def main() -> int:
             warnings.append(f"falta el símbolo padre '{n}': la librería no cargará "
                             f"hasta que lo añadas")
 
-        # --- asociación símbolo -> footprint
-        # Se excluyen los símbolos base de los que hereda algún otro: son
-        # genéricos y los derivados heredarían un footprint que no les toca.
         bases = {extends_of(blocks[n]) for n in added} - {None}
         targets = [n for n in direct if n not in bases]
 
-        # Pedir una huella a mano es pedir REASOCIAR, no importar. Se aplica
-        # también a los símbolos que ya estaban en la librería: si no, el
-        # segundo intento sobre una pieza ya importada no hacía nada y encima
-        # el log decía que sí.
         if (a.footprint or a.use_footprint) and skipped:
             reassoc = [n for n in skipped if n not in bases]
             targets += reassoc
@@ -627,11 +502,8 @@ def main() -> int:
         elif len(fps) == 1:
             chosen_fp = fps[0]
         elif len(fps) > 1 and targets:
-            # 1. el propio símbolo suele traer ya el footprint que le toca, aunque
-            #    sin prefijo de librería. Es la señal del proveedor y la más fiable.
             hints = {h for h in (get_footprint_prop(blocks[n]) for n in targets) if h}
             declared = [f for f in fps if f.stem in hints]
-            # 2. si no, un footprint que se llame igual que el símbolo
             byname = [f for f in fps if f.stem.lower() in {t.lower() for t in targets}]
 
             if len(declared) == 1:
@@ -671,9 +543,6 @@ def main() -> int:
                 print(f"  modelo 3D preferido para '{stem}': {pick.name} "
                       f"(también copio {', '.join(others)})")
 
-        # --- colisiones con lo que ya hay en la librería
-        # avisar solo si el contenido cambia: reimportar la misma pieza en otra
-        # variante trae las mismas huellas y no hay nada que advertir
         for f in fps:
             old = fp_dir / f.name
             if old.exists() and old.read_bytes() != f.read_bytes() and not a.force:
@@ -697,7 +566,6 @@ def main() -> int:
                 print(f"  AVISO: {w}")
             return 0
 
-        # --- puesta en escena: se prepara todo aparte y solo se confirma al final
         stage = tmpd / "stage"
         (stage / "symbols").mkdir(parents=True)
         stage_sym = stage / "symbols" / sym_lib.name
@@ -736,11 +604,6 @@ def main() -> int:
                       file=sys.stderr)
                 return 2
 
-        # --- confirmación
-        # El orden importa: primero lo que se referencia y al final lo que
-        # referencia. Si algo peta a mitad quedan un footprint o un modelo
-        # huérfanos, que son inofensivos, en lugar de un símbolo apuntando a un
-        # footprint que nunca llegó a copiarse.
         sym_lib.parent.mkdir(parents=True, exist_ok=True)
         fp_dir.mkdir(parents=True, exist_ok=True)
         md_dir.mkdir(parents=True, exist_ok=True)
@@ -753,9 +616,6 @@ def main() -> int:
             ref = model_refs.get(f.name)
             print(f"  footprint + {f.name}" + (f"  -> 3D: {ref}" if ref else ""))
 
-        # El .kicad_sym se cambia de golpe, y el temporal va JUNTO al destino:
-        # os.replace entre sistemas de ficheros distintos falla, y en muchas
-        # distribuciones /tmp es un tmpfs aparte del disco donde vive el repo.
         handoff = sym_lib.with_name(sym_lib.name + ".tmp")
         try:
             handoff.write_text(stage_sym.read_text())
