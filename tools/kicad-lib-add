@@ -380,6 +380,45 @@ def render_lib(preamble: list[str], blocks: dict[str, str], order: list[str]) ->
     return "(kicad_symbol_lib\n" + head + body + ")\n"
 
 
+# --- huellas que ya trae KiCad ------------------------------------------------
+
+def kicad_footprint_dirs() -> list[Path]:
+    """Dónde viven las librerías de huellas que KiCad instala de serie."""
+    cands = [os.environ.get(v) for v in
+             ("KICAD10_FOOTPRINT_DIR", "KICAD9_FOOTPRINT_DIR", "KICAD_FOOTPRINT_DIR")]
+    cands += ["/usr/share/kicad/footprints", "/usr/local/share/kicad/footprints",
+              "/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints",
+              "C:/Program Files/KiCad/share/kicad/footprints"]
+    return [Path(c) for c in cands if c and Path(c).is_dir()]
+
+
+def find_official_footprints(names: list[str], limit: int = 6) -> list[str]:
+    """Huellas oficiales de KiCad que parecen la misma pieza.
+
+    Los proveedores nombran sus huellas con el código de encapsulado del
+    fabricante (PWP0028C_N), y KiCad suele traer ya la del propio fabricante
+    con ese mismo código dentro del nombre. Merece la pena enseñárselas: casi
+    siempre están mejor hechas que la generada por el proveedor.
+    """
+    tokens = set()
+    for n in names:
+        base = re.sub(r'_[LMN]$', '', n)              # sufijo de densidad IPC
+        tokens.update(re.findall(r'[A-Z]{2,}\d{3,}', base.upper()))
+    if not tokens:
+        return []
+    # el token más largo es el más específico: PWP0028 discrimina, PWP no
+    hits: list[tuple[int, str]] = []
+    for d in kicad_footprint_dirs():
+        for pretty in sorted(d.glob("*.pretty")):
+            for mod in sorted(pretty.glob("*.kicad_mod")):
+                up = mod.stem.upper()
+                best = max((len(t) for t in tokens if t in up), default=0)
+                if best:
+                    hits.append((best, f"{pretty.stem}:{mod.stem}"))
+    hits.sort(key=lambda h: (-h[0], h[1]))
+    return [h[1] for h in hits[:limit]]
+
+
 # --- validación ---------------------------------------------------------------
 
 def validate_symbols(path: Path) -> str | None:
@@ -429,7 +468,13 @@ def main() -> int:
     ap.add_argument("--repo", type=Path, default=None,
                     help="raíz del repo de librerías (def: la carpeta padre de este script)")
     ap.add_argument("--footprint", default=None,
-                    help="footprint a asociar cuando el paquete trae varios")
+                    help="huella del paquete a asociar cuando vienen varias")
+    ap.add_argument("--use-footprint", default=None, metavar="LIB:NOMBRE",
+                    help="asociar el símbolo a una huella EXTERNA, por ejemplo una "
+                         "de las que KiCad trae de serie. Implica no copiar las del "
+                         "paquete, salvo --keep-package-footprints")
+    ap.add_argument("--keep-package-footprints", action="store_true",
+                    help="copiar también las huellas del paquete al usar --use-footprint")
     ap.add_argument("--force", action="store_true", help="sustituye símbolos existentes")
     ap.add_argument("--dry-run", action="store_true",
                     help="enseña qué haría, sin tocar nada")
@@ -442,6 +487,8 @@ def main() -> int:
         return 1
 
     repo = resolve_repo(a.repo)
+    suggest_names: list[str] = []
+    used_external = bool(a.use_footprint)
     sym_lib = repo / "symbols" / f"{a.lib}.kicad_sym"
     fp_dir = repo / "footprints" / f"{a.lib}.pretty"
     md_dir = repo / "3dmodels" / f"{a.lib}.3dshapes"
@@ -460,6 +507,17 @@ def main() -> int:
 
         if legacy and not syms:
             syms = upgrade_legacy(legacy, tmpd)
+
+        # con una huella externa las del proveedor solo ensucian la librería
+        suggest_names.extend(f.stem for f in fps)
+        package_fps = fps
+        if a.use_footprint and not a.keep_package_footprints:
+            if fps or mdls:
+                print(f"  uso una huella externa, así que no copio las "
+                      f"{len(fps)} huellas ni los {len(mdls)} modelos del paquete: "
+                      f"la huella de destino ya trae el suyo")
+            fps = []
+            mdls = []
 
         print(f"encontrado: {len(syms)} símbolo(s), {len(fps)} footprint(s), "
               f"{len(mdls)} modelo(s) 3D")
@@ -486,7 +544,14 @@ def main() -> int:
         targets = [n for n in direct if n not in bases]
 
         chosen_fp: Path | None = None
-        if a.footprint:
+        external_ref: str | None = None
+        if a.use_footprint:
+            if ":" not in a.use_footprint:
+                print(f"error: --use-footprint necesita el formato LIB:NOMBRE, "
+                      f"y me has dado '{a.use_footprint}'", file=sys.stderr)
+                return 1
+            external_ref = a.use_footprint
+        elif a.footprint:
             match = [f for f in fps if f.stem == a.footprint]
             if not match:
                 print(f"error: el paquete no trae ningún footprint llamado "
@@ -519,8 +584,8 @@ def main() -> int:
                     f"({', '.join(f.stem for f in fps)}). El símbolo se queda sin "
                     f"asociar: repite con --footprint <nombre>")
 
-        if chosen_fp and targets:
-            ref = f"{a.lib}:{chosen_fp.stem}"
+        if (chosen_fp or external_ref) and targets:
+            ref = external_ref or f"{a.lib}:{chosen_fp.stem}"
             done: dict[str, list[str]] = {}
             for n in targets:
                 blocks[n], what = set_footprint_prop(blocks[n], ref)
@@ -637,6 +702,17 @@ def main() -> int:
 
     for w in warnings:
         print(f"  AVISO: {w}")
+
+    if suggest_names and not used_external:
+        alt = find_official_footprints(suggest_names)
+        if alt:
+            print("\n  KiCad ya trae huellas para este encapsulado:")
+            for a in alt:
+                print(f"    {a}")
+            print("  Suelen estar mejor hechas que la del proveedor (apertura de")
+            print("  máscara y reparto de pasta según el fabricante). Para usar una:")
+            print(f"    {Path(__file__).name} <paquete> --use-footprint {alt[0]}")
+
     print(f"\nlisto. Revisa con:  git -C {repo} status --short")
     return 0
 
