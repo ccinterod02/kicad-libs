@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kicad-lib-add"
+version = "0.1.0"
+description = "Import vendor part packages (symbol, footprint and 3D model) into a KiCad library"
+readme = "README.md"
+requires-python = ">=3.9"
+
+[project.scripts]
+kicad-lib-add = "kicad_lib_add.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
