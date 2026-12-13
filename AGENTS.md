@@ -27,7 +27,7 @@ These rules apply to everything in this repository, always, with no exceptions u
 
 ## Markdown files
 
-- The only markdown files are this CLAUDE.md and the README.md at the repository root.
+- The only markdown files are this AGENTS.md and the README.md at the repository root.
 - Do not create any other README or markdown document.
 
 ## Tests
