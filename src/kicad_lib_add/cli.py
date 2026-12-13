@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 from kicad_lib_add.importer import AUTO, ImportAborted, Options, run_import
-from kicad_lib_add.kicad import KicadCliMissing, kicad_path_variable
+from kicad_lib_add.kicad import KicadCliError, kicad_path_variable
 from kicad_lib_add.package import latest_download
 from kicad_lib_add.report import Report
 
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         report.flush()
         report.error(str(failure))
         return failure.code
-    except (KicadCliMissing, ValueError, zipfile.BadZipFile, OSError) as failure:
+    except (KicadCliError, ValueError, zipfile.BadZipFile, OSError) as failure:
         report.flush()
         report.error(str(failure))
         return 1

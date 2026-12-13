@@ -22,30 +22,37 @@ PACKAGE_TOKEN = re.compile(r"[A-Z]{2,}\d{3,}")
 DENSITY_SUFFIX = re.compile(r"_[LMN]$")
 VERSION_DIR = re.compile(r"\d+(\.\d+)*")
 SUGGESTION_LIMIT = 6
+KICAD_CLI_TIMEOUT_SECONDS = 120
+VALIDATION_REMEDY = "install KiCad or pass --no-validate"
+CONVERSION_REMEDY = "install KiCad to convert legacy .lib symbol libraries"
 
 
-class KicadCliMissing(RuntimeError):
+class KicadCliError(RuntimeError):
     pass
 
 
-def kicad_cli(*args: str) -> subprocess.CompletedProcess[str]:
+def kicad_cli(*args: str, remedy: str) -> subprocess.CompletedProcess[str]:
     executable = shutil.which("kicad-cli")
     if executable is None:
-        raise KicadCliMissing("kicad-cli was not found on PATH; install KiCad or pass --no-validate")
-    return subprocess.run([executable, *args], capture_output=True, text=True)
+        raise KicadCliError(f"kicad-cli was not found on PATH; {remedy}")
+    timeout = KICAD_CLI_TIMEOUT_SECONDS
+    try:
+        return subprocess.run([executable, *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as expired:
+        raise KicadCliError(f"kicad-cli did not finish within {timeout} seconds") from expired
 
 
 def failure_text(result: subprocess.CompletedProcess[str]) -> str | None:
     if result.returncode == 0:
         return None
-    return (result.stderr or result.stdout).strip()[:200] or f"exit code {result.returncode}"
+    return (result.stderr or result.stdout).strip() or f"exit code {result.returncode}"
 
 
 def convert_legacy_symbols(libraries: list[Path], workdir: Path, report: Report) -> list[Path]:
     converted = []
     for library in libraries:
         target = workdir / f"{library.stem}.kicad_sym"
-        result = kicad_cli("sym", "upgrade", str(library), "-o", str(target))
+        result = kicad_cli("sym", "upgrade", str(library), "-o", str(target), remedy=CONVERSION_REMEDY)
         if result.returncode == 0 and target.exists():
             report.info(f"  converted legacy library {library.name}")
             converted.append(target)
@@ -56,14 +63,16 @@ def convert_legacy_symbols(libraries: list[Path], workdir: Path, report: Report)
 
 def symbol_library_error(path: Path) -> str | None:
     with tempfile.TemporaryDirectory() as scratch:
-        return failure_text(kicad_cli("sym", "upgrade", str(path), "-o", str(Path(scratch) / "check.kicad_sym")))
+        checked = Path(scratch) / "check.kicad_sym"
+        return failure_text(kicad_cli("sym", "upgrade", str(path), "-o", str(checked), remedy=VALIDATION_REMEDY))
 
 
 def footprint_library_error(path: Path) -> str | None:
     if not any(path.glob("*.kicad_mod")):
         return None
     with tempfile.TemporaryDirectory() as scratch:
-        return failure_text(kicad_cli("fp", "upgrade", str(path), "-o", str(Path(scratch) / "check.pretty")))
+        checked = Path(scratch) / "check.pretty"
+        return failure_text(kicad_cli("fp", "upgrade", str(path), "-o", str(checked), remedy=VALIDATION_REMEDY))
 
 
 def footprint_dirs() -> list[Path]:
