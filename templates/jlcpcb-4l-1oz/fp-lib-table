@@ -1,5 +1,5 @@
 (fp_lib_table
   (version 7)
-  (lib (name "CC")(type "KiCad")(uri "${KICAD_CC_LIBS}/footprints/CC.pretty")(options "")(descr "Librería personal compartida"))
-  (lib (name "Local")(type "KiCad")(uri "${KIPRJMOD}/libs/Local.pretty")(options "")(descr "Huellas específicas de este proyecto"))
+  (lib (name "CC")(type "KiCad")(uri "${KICAD_CC_LIBS}/footprints/CC.pretty")(options "")(descr "Shared personal library"))
+  (lib (name "Local")(type "KiCad")(uri "${KIPRJMOD}/libs/Local.pretty")(options "")(descr "Footprints specific to this project"))
 )
