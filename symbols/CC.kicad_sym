@@ -1081,7 +1081,7 @@
   				(hide yes)
   			)
   		)
-  		(property "Description" "Zener Diode"
+  		(property "Description" "600 W unidirectional TVS diode, 15 V standoff, SMB package"
   			(at 0 0 0)
   			(effects
   				(font
