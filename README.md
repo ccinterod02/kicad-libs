@@ -17,4 +17,4 @@ pipx install git+https://github.com/ccinterod02/kicad-libs
 kicad-lib-add part.zip
 ```
 
-The symbol, footprint and 3D model are copied and linked to each other. Nothing is written if the result does not validate. `kicad-lib-add --help` lists every option.
+The symbol, footprint and 3D model are copied and linked to each other. If validation or writing fails, the library is left as it was. `kicad-lib-add --help` lists every option.

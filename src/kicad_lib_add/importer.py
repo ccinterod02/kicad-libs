@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from kicad_lib_add.symbols import (
     read_symbols,
     with_footprint,
 )
+from kicad_lib_add.transaction import LibraryTransaction
 
 AUTO = "auto"
 
@@ -67,14 +67,12 @@ def run_import(options: Options, report: Report) -> int:
         return Importer(options, report, Path(scratch)).run()
 
 
-def write_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handoff = path.with_name(path.name + ".tmp")
-    try:
-        handoff.write_text(text, encoding="utf-8")
-        os.replace(handoff, path)
-    finally:
-        handoff.unlink(missing_ok=True)
+def write_failure(failure: Exception, unrestored: list[Path], root: Path) -> str:
+    message = f"writing the library failed: {failure}"
+    if not unrestored:
+        return f"{message}\nNothing was changed."
+    paths = ", ".join(str(path) for path in unrestored)
+    return f"{message}\nThese files could not be restored: {paths}\nReview them with: git -C {root} status --short"
 
 
 class Importer:
@@ -299,22 +297,42 @@ class Importer:
         footprints: list[tuple[str, str | None]],
         models: list[Path],
     ) -> None:
-        if models:
-            self.paths.models.mkdir(parents=True, exist_ok=True)
-        for model in models:
-            shutil.copy2(model, self.paths.models / model.name)
-            self.report.info(f"  3D model  + {model.name}")
-        if footprints:
-            self.paths.footprints.mkdir(parents=True, exist_ok=True)
-        for name, model_names in footprints:
-            shutil.copy2(self.staged_footprints / name, self.paths.footprints / name)
-            self.report.info(f"  footprint + {name}" + (f"  -> 3D: {model_names}" if model_names else ""))
-        if symbols_changed:
-            write_atomically(self.paths.symbols, self.staged_symbols.read_text(encoding="utf-8"))
-            for name in added:
-                self.report.info(f"  symbol    + {name}")
         if not (symbols_changed or footprints or models):
             self.report.info("Nothing to import: the library already has all of it.")
+            return
+        transaction = LibraryTransaction(self.workdir / "backups")
+        try:
+            self.apply(transaction, symbols_changed, footprints, models)
+        except BaseException as failure:
+            unrestored = transaction.roll_back()
+            if isinstance(failure, Exception):
+                raise ImportAborted(write_failure(failure, unrestored, self.options.root)) from failure
+            raise
+        for model in models:
+            self.report.info(f"  3D model  + {model.name}")
+        for name, model_names in footprints:
+            self.report.info(f"  footprint + {name}" + (f"  -> 3D: {model_names}" if model_names else ""))
+        if symbols_changed:
+            for name in added:
+                self.report.info(f"  symbol    + {name}")
+
+    def apply(
+        self,
+        transaction: LibraryTransaction,
+        symbols_changed: bool,
+        footprints: list[tuple[str, str | None]],
+        models: list[Path],
+    ) -> None:
+        if models:
+            transaction.ensure_folder(self.paths.models)
+        for model in models:
+            transaction.copy(model, self.paths.models / model.name)
+        if footprints:
+            transaction.ensure_folder(self.paths.footprints)
+        for name, _ in footprints:
+            transaction.copy(self.staged_footprints / name, self.paths.footprints / name)
+        if symbols_changed:
+            transaction.write_text(self.paths.symbols, self.staged_symbols.read_text(encoding="utf-8"))
 
     def suggest_official_footprints(self, package_footprint_names: list[str], external: str | None) -> None:
         if external or not package_footprint_names:
