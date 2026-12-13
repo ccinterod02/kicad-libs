@@ -36,8 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="library root; defaults to the --env-var variable, from the environment or from KiCad's path settings",
     )
-    parser.add_argument("--footprint", help="package footprint to assign when the package has several")
-    parser.add_argument(
+    footprint_choice = parser.add_mutually_exclusive_group()
+    footprint_choice.add_argument("--footprint", help="package footprint to assign when the package has several")
+    footprint_choice.add_argument(
         "--use-footprint",
         nargs="?",
         const=AUTO,

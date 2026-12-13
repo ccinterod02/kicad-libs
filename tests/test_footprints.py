@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 
+from kicad_lib_add.cli import main
 from support import ImportTestCase, footprint, symbol, symbol_library
 
 
@@ -22,6 +25,16 @@ class FootprintAssociationTests(ImportTestCase):
     def test_footprint_option_picks_the_named_one(self) -> None:
         self.run_ok(self.two_footprint_package(), "--footprint", "TWO_B")
         self.assertEqual(self.symbol_property("TWO"), "CC:TWO_B")
+
+    def test_footprint_and_use_footprint_cannot_be_combined(self) -> None:
+        package = self.two_footprint_package()
+        before = self.library_snapshot()
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+            main([str(package), "--repo", str(self.root), "--footprint", "TWO_A", "--use-footprint", "Lib:X"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("argument --use-footprint: not allowed with argument --footprint", errors.getvalue())
+        self.assertEqual(self.library_snapshot(), before)
 
     def test_footprint_option_with_an_unknown_name_fails(self) -> None:
         result = self.run_tool(self.two_footprint_package(), "--footprint", "NOPE")
